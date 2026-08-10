@@ -158,6 +158,8 @@ async function exportExcel() {
         a.click();
         document.body.removeChild(a);
         URL.revokeObjectURL(url);
+    } catch (err) {
+        Toast.error('匯出失敗，請確認網路連線');
     } finally {
         Busy.hide();
     }
