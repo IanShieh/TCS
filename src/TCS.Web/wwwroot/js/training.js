@@ -11,6 +11,8 @@ const INTEGER_REGEX = /^\d+$/;
 let currentPage = 1;
 const pageSize = 10;
 
+let headersRequestSeq = 0;   // 主表查詢序號：慢查詢晚到時捨棄過期回應，避免覆蓋較新的查詢結果
+
 let sortBy = 'LicenseType';   // 排序主鍵（EmployeeId / LicenseType），預設證照；另一欄為次要排序
 let sortDesc = false;
 
@@ -47,6 +49,7 @@ function buildAdvancedQuery() {
 }
 
 async function loadHeaders() {
+    const seq = ++headersRequestSeq;
     const advanced = buildAdvancedQuery();
     const params = new URLSearchParams({ page: currentPage, pageSize });
     if (advanced) {
@@ -63,8 +66,10 @@ async function loadHeaders() {
         if (sortDesc) params.set('query.SortDesc', 'true');
     }
     const res = await fetch(`${HEADER_API}?${params}`);
+    if (seq !== headersRequestSeq) return;   // 期間已發出更新的查詢，本回應作廢
     if (!res.ok) { Toast.error(await readErrorMessage(res, '載入失敗')); return; }
     const data = await res.json();
+    if (seq !== headersRequestSeq) return;
     renderTable(data.Items || []);
     renderPagination(data.TotalPages, data.CurrentPage);
     clearHeaderSelection();
