@@ -597,29 +597,34 @@ async function deleteSelectedDetail() {
 
 // ---------- Excel 匯出 ----------
 async function exportExcel() {
-    const advanced = buildAdvancedQuery();
-    const params = new URLSearchParams();
-    if (advanced) {
-        Object.entries(advanced).forEach(([k, v]) => {
-            if (v === '' || v === null || v === undefined || v === false) return;
-            params.set(`query.${k}`, v);
-        });
-    } else {
-        const search = $('#search').val();
-        if (search) params.set('query.Search', search);
+    Busy.show();
+    try {
+        const advanced = buildAdvancedQuery();
+        const params = new URLSearchParams();
+        if (advanced) {
+            Object.entries(advanced).forEach(([k, v]) => {
+                if (v === '' || v === null || v === undefined || v === false) return;
+                params.set(`query.${k}`, v);
+            });
+        } else {
+            const search = $('#search').val();
+            if (search) params.set('query.Search', search);
+        }
+        const res = await fetch(`${BASE}/api/export/training-headers?${params}`);
+        if (!res.ok) { Toast.error(await readErrorMessage(res, '匯出失敗')); return; }
+        const blob = await res.blob();
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        a.href = url;
+        const today = new Date().toISOString().slice(0, 10).replace(/-/g, '');
+        a.download = `受訓資料_${today}.xlsx`;
+        document.body.appendChild(a);
+        a.click();
+        document.body.removeChild(a);
+        URL.revokeObjectURL(url);
+    } finally {
+        Busy.hide();
     }
-    const res = await fetch(`${BASE}/api/export/training-headers?${params}`);
-    if (!res.ok) { Toast.error(await readErrorMessage(res, '匯出失敗')); return; }
-    const blob = await res.blob();
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    const today = new Date().toISOString().slice(0, 10).replace(/-/g, '');
-    a.download = `training_export_${today}.xlsx`;
-    document.body.appendChild(a);
-    a.click();
-    document.body.removeChild(a);
-    URL.revokeObjectURL(url);
 }
 
 // ---------- 共用 ----------

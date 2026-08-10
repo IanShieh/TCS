@@ -141,18 +141,26 @@ async function deleteSelectedRequirement() {
 // ---------- Excel 匯出 ----------
 async function exportExcel() {
     if (!currentPlant) return;
-    const res = await fetch(`${BASE}/api/export/plant-requirements?plant=${encodeURIComponent(currentPlant)}`);
-    if (!res.ok) { Toast.error(await readErrorMessage(res, '匯出失敗')); return; }
-    const blob = await res.blob();
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    const today = new Date().toISOString().slice(0, 10).replace(/-/g, '');
-    a.download = `plant_requirements_${currentPlant.trim()}_${today}.xlsx`;
-    document.body.appendChild(a);
-    a.click();
-    document.body.removeChild(a);
-    URL.revokeObjectURL(url);
+    Busy.show();
+    try {
+        const res = await fetch(`${BASE}/api/export/plant-requirements?plant=${encodeURIComponent(currentPlant)}`);
+        if (!res.ok) { Toast.error(await readErrorMessage(res, '匯出失敗')); return; }
+        const blob = await res.blob();
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        a.href = url;
+        const today = new Date().toISOString().slice(0, 10).replace(/-/g, '');
+        const plant = cachedPlants.find(p => p.PlantCode === currentPlant);
+        const code = currentPlant.trim();
+        const label = plant && plant.PlantName ? `${code} ${plant.PlantName}` : code;
+        a.download = `廠別證照需求_${label}_${today}.xlsx`;
+        document.body.appendChild(a);
+        a.click();
+        document.body.removeChild(a);
+        URL.revokeObjectURL(url);
+    } finally {
+        Busy.hide();
+    }
 }
 
 // ---------- 共用 ----------
