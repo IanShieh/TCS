@@ -29,10 +29,11 @@ public class ExportController : ControllerBase
         CancellationToken ct = default)
     {
         var result = await _trainingSvc.GetHeadersAsync(null, null, 1, int.MaxValue, query, ct);
-        var bytes = _excelSvc.ExportTrainingHeaders(result.Items);
+        var summary = TrainingQueryFormatter.ToSummary(query);
+        var bytes = _excelSvc.ExportTrainingHeaders(result.Items, summary);
         return File(bytes,
             "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-            $"training_export_{DateTime.Today:yyyyMMdd}.xlsx");
+            $"受訓資料_{DateTime.Today:yyyyMMdd}.xlsx");
     }
 
     [HttpGet("plant-requirements")]
@@ -44,6 +45,6 @@ public class ExportController : ControllerBase
         var bytes = _excelSvc.ExportPlantRequirements(rows);
         return File(bytes,
             "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-            $"plant_requirements_{plant.Trim()}_{DateTime.Today:yyyyMMdd}.xlsx");
+            $"廠別證照需求_{plant.Trim()}_{DateTime.Today:yyyyMMdd}.xlsx");
     }
 }
