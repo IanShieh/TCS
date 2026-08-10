@@ -6,7 +6,7 @@ namespace TCS.Infrastructure.Services;
 
 public class ExcelExportService : IExcelExportService
 {
-    public byte[] ExportTrainingHeaders(IReadOnlyList<TrainingHeaderDto> rows)
+    public byte[] ExportTrainingHeaders(IReadOnlyList<TrainingHeaderDto> rows, string? conditionSummary = null)
     {
         using var wb = new XLWorkbook();
         var ws = wb.AddWorksheet("受訓紀錄");
@@ -17,10 +17,20 @@ public class ExcelExportService : IExcelExportService
             "應訓時數", "最新回訓日", "未達時數", "下次回訓", "廠別", "備註", "狀態"
         };
 
-        for (int i = 0; i < headers.Length; i++)
-            ws.Cell(1, i + 1).Value = headers[i];
+        int headerRow = 1;
+        if (!string.IsNullOrWhiteSpace(conditionSummary))
+        {
+            ws.Range(1, 1, 1, headers.Length).Merge();
+            var cell = ws.Cell(1, 1);
+            cell.Value = $"篩選條件:{conditionSummary}";
+            cell.Style.Font.Bold = true;
+            headerRow = 2;
+        }
 
-        int row = 2;
+        for (int i = 0; i < headers.Length; i++)
+            ws.Cell(headerRow, i + 1).Value = headers[i];
+
+        int row = headerRow + 1;
         foreach (var r in rows)
         {
             ws.Cell(row, 1).Value = r.EmployeeId;
