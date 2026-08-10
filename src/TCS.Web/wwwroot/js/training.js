@@ -623,6 +623,7 @@ async function exportExcel() {
         document.body.removeChild(a);
         URL.revokeObjectURL(url);
     } catch (err) {
+        console.error(err);
         Toast.error('匯出失敗，請確認網路連線');
     } finally {
         Busy.hide();
