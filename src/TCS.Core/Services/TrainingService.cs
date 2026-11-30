@@ -65,8 +65,10 @@ public class TrainingService : ITrainingService
         var dtos = new List<TrainingHeaderDto>();
         foreach (var h in headers)
         {
-            var details = await _repo.GetDetailsAsync(h.EmployeeId, h.LicenseType, ct);
             var emp = await _empRepo.GetByIdAsync(h.EmployeeId, ct);
+            // 離職同仁不列入主表與匯出（兩者共用本方法）；員工 view 查無此人時無法判定，保留該列
+            if (emp?.IsResigned == true) continue;
+            var details = await _repo.GetDetailsAsync(h.EmployeeId, h.LicenseType, ct);
             dtos.Add(h.ToDto(emp, h.LicenseMasterNav, details, today));
         }
 

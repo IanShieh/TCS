@@ -638,6 +638,54 @@ public class TrainingServiceTests
         result.Items.Select(i => i.EmployeeId).Should().Equal("E001");
     }
 
+    // ── GetHeaders：離職同仁隱藏 ────────────────────────────────────────────
+
+    [Theory]
+    [InlineData("20260131", null)]   // 有離職日
+    [InlineData("20260131", "")]
+    [InlineData(null, "20260131")]   // MV023 有值（與員工搜尋條件一致）
+    [InlineData("", "20260131")]
+    public async Task GetHeaders_ExcludesResignedEmployees(string? mv022, string? mv023)
+    {
+        var empRepo = new Mock<IEmployeeRepository>();
+        empRepo.Setup(r => r.GetByIdAsync("E001", default))
+            .ReturnsAsync(new Employee { EmployeeId = "E001", Name = "在職" });
+        empRepo.Setup(r => r.GetByIdAsync("E002", default))
+            .ReturnsAsync(new Employee { EmployeeId = "E002", Name = "離職", MV022 = mv022, MV023 = mv023 });
+
+        var repo = HeadersRepo(H("E001", "1.1"), H("E002", "1.1"));
+
+        var result = await BuildSvc(repo.Object, empRepo: empRepo.Object).GetHeadersAsync(null, null, 1, 10);
+        result.Items.Select(i => i.EmployeeId).Should().Equal("E001");
+        result.TotalItems.Should().Be(1);
+    }
+
+    [Theory]
+    [InlineData(null, null)]
+    [InlineData("", "")]
+    [InlineData("        ", "        ")]   // char 欄位補空白視同空值
+    public async Task GetHeaders_KeepsActiveEmployees(string? mv022, string? mv023)
+    {
+        var empRepo = new Mock<IEmployeeRepository>();
+        empRepo.Setup(r => r.GetByIdAsync("E001", default))
+            .ReturnsAsync(new Employee { EmployeeId = "E001", Name = "在職", MV022 = mv022, MV023 = mv023 });
+
+        var repo = HeadersRepo(H("E001", "1.1"));
+
+        var result = await BuildSvc(repo.Object, empRepo: empRepo.Object).GetHeadersAsync(null, null, 1, 10);
+        result.Items.Select(i => i.EmployeeId).Should().Equal("E001");
+    }
+
+    [Fact]
+    public async Task GetHeaders_KeepsHeaderWhenEmployeeNotFoundInView()
+    {
+        // 員工 view 查無此人時無法判定離職，保留該列避免資料無聲消失
+        var repo = HeadersRepo(H("E999", "1.1"));
+
+        var result = await BuildSvc(repo.Object).GetHeadersAsync(null, null, 1, 10);
+        result.Items.Select(i => i.EmployeeId).Should().Equal("E999");
+    }
+
     [Fact]
     public async Task GetHeaders_AdvancedMajorLicenseType_ExpandsToMinorsAndOthers()
     {
