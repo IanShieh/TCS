@@ -15,7 +15,8 @@ public static class TrainingQueryFormatter
         if (!string.IsNullOrWhiteSpace(query.Department)) parts.Add($"部門 {query.Department.Trim()}");
         if (!string.IsNullOrWhiteSpace(query.LicenseType)) parts.Add($"證照類別 {query.LicenseType.Trim()}");
         if (!string.IsNullOrWhiteSpace(query.Plant)) parts.Add($"廠別 {query.Plant.Trim()}");
-        if (query.ExpiredOnly == true) parts.Add("已過期");
+        if (query.EffectiveStatuses is { } statuses) parts.Add($"狀態 {string.Join("/", statuses)}");
+        if (query.HasDriveFile is bool hasFile) parts.Add(hasFile ? "證照檔案 已上傳" : "證照檔案 未上傳");
         if (query.UnmetHoursOnly == true) parts.Add("時數未達");
 
         if (query.NextReviewFrom.HasValue && query.NextReviewTo.HasValue)

@@ -70,6 +70,16 @@
         });
     }
 
+    /**
+     * 無該 action 時直接自 DOM 移除元素（用於「沒權限就不該看到」的功能，如 檢視附件）。
+     * 僅為介面呈現；資料遮蔽與寫入守門由後端負責。
+     */
+    function removeIfDenied(map) {
+        Object.keys(map).forEach(function (sel) {
+            if (!hasAction(map[sel])) $(sel).remove();
+        });
+    }
+
     /** 僅在按鈕未被 action 守門 disabled 時才 enable。 */
     function enableIfAllowed(selector) {
         var $b = $(selector);
@@ -84,6 +94,7 @@
         getActions: getActions,
         hasAction: hasAction,
         applyButtonGuards: applyButtonGuards,
+        removeIfDenied: removeIfDenied,
         enableIfAllowed: enableIfAllowed
     };
 })();

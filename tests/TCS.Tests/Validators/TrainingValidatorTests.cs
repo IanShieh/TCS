@@ -13,6 +13,34 @@ public class TrainingValidatorTests
     private readonly CreateLicensePlantRequirementValidator _createPlantReq = new();
     private readonly UpdateLicensePlantRequirementValidator _updatePlantReq = new();
 
+    // ── DriveFileId（2026-12-08 T2）─────────────────────────────────────────
+
+    private const string DriveUrl = "https://drive.google.com/file/d/1mlxekDWnQ-OrcSo_nKTviwdezXnh5Su2/view?usp=drive_link";
+    private const string DriveMessage = "證照檔案需為 Google Drive 檔案網址或檔案 ID";
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData("")]
+    [InlineData(DriveUrl)]
+    public void Header_DriveFileId_Acceptable_IsValid(string? value)
+    {
+        _header.Validate(new CreateTrainingHeaderRequest("E001", "1.1", null, null, DriveFileId: value))
+            .IsValid.Should().BeTrue();
+        new UpdateTrainingHeaderValidator()
+            .Validate(new UpdateTrainingHeaderRequest("E001", "1.1", null, null, value))
+            .IsValid.Should().BeTrue();
+    }
+
+    [Fact]
+    public void Header_DriveFileId_Garbage_IsInvalid()
+    {
+        _header.Validate(new CreateTrainingHeaderRequest("E001", "1.1", null, null, DriveFileId: "not a link!"))
+            .Errors.Should().ContainSingle(e => e.ErrorMessage == DriveMessage);
+        new UpdateTrainingHeaderValidator()
+            .Validate(new UpdateTrainingHeaderRequest("E001", "1.1", null, null, "not a link!"))
+            .Errors.Should().ContainSingle(e => e.ErrorMessage == DriveMessage);
+    }
+
     // ── CreateTrainingHeaderValidator ──────────────────────────────────────
 
     [Fact]

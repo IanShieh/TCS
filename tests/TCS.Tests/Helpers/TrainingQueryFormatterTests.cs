@@ -1,3 +1,4 @@
+using TCS.Core.DTOs;
 using TCS.Core.DTOs.Requests;
 using Xunit;
 
@@ -30,8 +31,26 @@ public class TrainingQueryFormatterTests
 
     [Fact]
     public void ToSummary_MultipleFields_JoinsInScreenOrder()
-        => Assert.Equal("員編 A001、部門 A01、已過期", TrainingQueryFormatter.ToSummary(
-            new TrainingSearchQuery { EmployeeId = "A001", Department = "A01", ExpiredOnly = true }));
+        => Assert.Equal("員編 A001、部門 A01、狀態 已過期", TrainingQueryFormatter.ToSummary(
+            new TrainingSearchQuery { EmployeeId = "A001", Department = "A01", Statuses = new() { ExpiryFilter.已過期 } }));
+
+    [Fact]
+    public void ToSummary_Statuses_Multiple_JoinedWithSlash()
+        => Assert.Equal("狀態 已過期/資料不齊", TrainingQueryFormatter.ToSummary(
+            new TrainingSearchQuery { Statuses = new() { ExpiryFilter.資料不齊, ExpiryFilter.已過期 } }));
+
+    [Theory]
+    [InlineData(true, "證照檔案 已上傳")]
+    [InlineData(false, "證照檔案 未上傳")]
+    public void ToSummary_HasDriveFile(bool has, string expected)
+        => Assert.Equal(expected, TrainingQueryFormatter.ToSummary(new TrainingSearchQuery { HasDriveFile = has }));
+
+    [Fact]
+    public void ToSummary_Statuses_All_Omitted()
+        => Assert.Null(TrainingQueryFormatter.ToSummary(new TrainingSearchQuery
+        {
+            Statuses = new() { ExpiryFilter.已過期, ExpiryFilter.未過期, ExpiryFilter.資料不齊 }
+        }));
 
     [Fact]
     public void ToSummary_AllTextFields_TrimsValues()

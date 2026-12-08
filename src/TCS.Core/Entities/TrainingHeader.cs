@@ -14,6 +14,7 @@ public class TrainingHeader : IAuditableEntity
     public int? Years { get; set; }                 // 建立時從 LicenseMaster.Years 帶入，唯讀
     public string? Remark { get; set; }
     public string? Plant { get; set; }
+    public string? DriveFileId { get; set; }        // Google Drive 證照檔案 ID（TA007）；只存 ID，網址由 DriveFileIdParser.ToUrl 組成
     public string? Creator { get; set; }
     public string? CreateDate { get; set; }
     public string? Modifier { get; set; }

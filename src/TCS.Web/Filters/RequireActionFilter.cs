@@ -21,9 +21,7 @@ public class RequireActionFilter : IAsyncActionFilter
                 return;
             }
 
-            var actionClaim = user.FindFirstValue("action") ?? "";
-            var allowed = actionClaim.Split(',', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries);
-            if (!allowed.Contains(attr.Action))
+            if (!user.HasAction(attr.Action))
             {
                 context.Result = new ObjectResult(new { message = $"您沒有此操作權限：{attr.Action}" }) { StatusCode = 403 };
                 return;

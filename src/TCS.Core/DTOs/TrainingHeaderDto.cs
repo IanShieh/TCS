@@ -19,4 +19,6 @@ public record TrainingHeaderDto(
     DateOnly? NextReviewDate,
     decimal AccumulatedHours,
     decimal RemainingHours,
-    OverallStatus OverallStatus);
+    OverallStatus OverallStatus,
+    // Google Drive 證照檔案 ID；無「檢視附件」動作者由 TrainingService 一律遮蔽為 null
+    string? DriveFileId = null);

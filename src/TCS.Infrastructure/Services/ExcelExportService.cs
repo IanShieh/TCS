@@ -46,7 +46,9 @@ public class ExcelExportService : IExcelExportService
             ws.Cell(row, 10).Value = r.NextReviewDate?.ToString("yyyy-MM-dd") ?? "";
             ws.Cell(row, 11).Value = r.Plant ?? "";
             ws.Cell(row, 12).Value = r.Remark ?? "";
-            ws.Cell(row, 13).Value = r.OverallStatus == OverallStatus.無 ? "" : r.OverallStatus.ToString();
+            // 無取得證照紀錄 → 「資料不齊」，與列表狀態欄及進階搜尋狀態篩選一致
+            ws.Cell(row, 13).Value = r.LatestAcquireDate is null ? "資料不齊"
+                : r.OverallStatus == OverallStatus.無 ? "" : r.OverallStatus.ToString();
             row++;
         }
 

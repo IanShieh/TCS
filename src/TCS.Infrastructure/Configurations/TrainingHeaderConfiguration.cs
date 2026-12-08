@@ -17,6 +17,7 @@ public class TrainingHeaderConfiguration : IEntityTypeConfiguration<TrainingHead
         builder.Property(e => e.Hours).HasColumnName("TA004").HasColumnType("int").IsRequired(false);
         builder.Property(e => e.Remark).HasColumnName("TA005").HasMaxLength(200);
         builder.Property(e => e.Years).HasColumnName("TA006").HasColumnType("int").IsRequired(false);
+        builder.Property(e => e.DriveFileId).HasColumnName("TA007").HasMaxLength(64).IsUnicode(false).IsRequired(false);
         builder.Property(e => e.Creator).HasColumnName("CREATOR").HasMaxLength(10).IsFixedLength(false).IsUnicode(false);
         builder.Property(e => e.CreateDate).HasColumnName("CREATE_DATE").HasMaxLength(8).IsFixedLength(true).IsUnicode(false);
         builder.Property(e => e.Modifier).HasColumnName("MODIFIER").HasMaxLength(10).IsFixedLength(false).IsUnicode(false);

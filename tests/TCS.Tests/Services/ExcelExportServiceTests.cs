@@ -27,6 +27,18 @@ public class ExcelExportServiceTests
     }
 
     [Fact]
+    public void ExportTrainingHeaders_StatusColumn_IncompleteWhenNoAcquireDate()
+    {
+        var acquired = Row("A002") with { LatestAcquireDate = new DateOnly(2026, 1, 1), OverallStatus = OverallStatus.已過期 };
+        var bytes = new ExcelExportService().ExportTrainingHeaders(new[] { Row(), acquired });
+
+        using var wb = new XLWorkbook(new MemoryStream(bytes));
+        var ws = wb.Worksheet(1);
+        Assert.Equal("資料不齊", ws.Cell(2, 13).GetString());   // 無取得證照紀錄
+        Assert.Equal("已過期", ws.Cell(3, 13).GetString());
+    }
+
+    [Fact]
     public void ExportTrainingHeaders_NoSummary_LayoutUnchanged()
     {
         var bytes = new ExcelExportService().ExportTrainingHeaders(new[] { Row() });

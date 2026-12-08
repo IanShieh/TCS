@@ -1,5 +1,6 @@
 using FluentAssertions;
 using Moq;
+using TCS.Core.DTOs;
 using TCS.Core.DTOs.Requests;
 using TCS.Core.Entities;
 using TCS.Core.Interfaces;
@@ -725,7 +726,7 @@ public class TrainingServiceTests
     }
 
     [Fact]
-    public async Task GetHeaders_ExpiredOnly_FindsExpired_ReacquiredEscapes()
+    public async Task GetHeaders_StatusExpired_FindsExpired_ReacquiredEscapes()
     {
         // E001：2020 取證 + Years=1 → 已過期；E002：同樣過期後重考 → 脫離已過期
         var expiredHeader = new TrainingHeader { EmployeeId = "E001", LicenseType = "1.1", Hours = 8, Years = 1 };
@@ -743,10 +744,258 @@ public class TrainingServiceTests
             new() { EmployeeId = "E002", LicenseType = "1.1", TrainingDate = DateTime.Today.AddMonths(-1), TrainingType = 1, Hours = 0m }
         });
 
-        var query = new TrainingSearchQuery { ExpiredOnly = true };
+        var query = new TrainingSearchQuery { Statuses = new() { ExpiryFilter.已過期 } };
         var result = await BuildSvc(repo.Object).GetHeadersAsync(null, null, 1, 10, query);
 
         result.Items.Should().HaveCount(1);
         result.Items.Single().EmployeeId.Should().Be("E001");
+    }
+
+    // ── 狀態三類篩選（2026-12-08 T1）─────────────────────────────────────────
+
+    // E001 已過期（2020 取證、Years=1）；E002 未過期（上月取證、Years=1）；
+    // E003 資料不齊（無單身）；E004 無年限（上月取證、Years=null、Hours=null）
+    private static Mock<ITrainingRepository> BuildStatusRepo()
+    {
+        var headers = new List<TrainingHeader>
+        {
+            new() { EmployeeId = "E001", LicenseType = "1.1", Hours = 8, Years = 1 },
+            new() { EmployeeId = "E002", LicenseType = "1.1", Hours = 8, Years = 1 },
+            new() { EmployeeId = "E003", LicenseType = "1.1", Hours = 8, Years = 1 },
+            new() { EmployeeId = "E004", LicenseType = "1.1", Hours = null, Years = null },
+        };
+        var repo = new Mock<ITrainingRepository>();
+        repo.Setup(r => r.GetHeadersAsync(It.IsAny<string?>(), It.IsAny<string?>(), default)).ReturnsAsync(headers);
+        repo.Setup(r => r.GetDetailsAsync(It.IsAny<string>(), "1.1", default)).ReturnsAsync(new List<TrainingDetail>());
+        repo.Setup(r => r.GetDetailsAsync("E001", "1.1", default)).ReturnsAsync(new List<TrainingDetail>
+        {
+            new() { EmployeeId = "E001", LicenseType = "1.1", TrainingDate = new DateTime(2020, 1, 1), TrainingType = 1, Hours = 0m }
+        });
+        foreach (var id in new[] { "E002", "E004" })
+            repo.Setup(r => r.GetDetailsAsync(id, "1.1", default)).ReturnsAsync(new List<TrainingDetail>
+            {
+                new() { EmployeeId = id, LicenseType = "1.1", TrainingDate = DateTime.Today.AddMonths(-1), TrainingType = 1, Hours = 0m }
+            });
+        return repo;
+    }
+
+    [Theory]
+    [InlineData(new[] { ExpiryFilter.已過期 }, new[] { "E001" })]
+    [InlineData(new[] { ExpiryFilter.未過期 }, new[] { "E002", "E004" })]
+    [InlineData(new[] { ExpiryFilter.資料不齊 }, new[] { "E003" })]
+    [InlineData(new[] { ExpiryFilter.已過期, ExpiryFilter.資料不齊 }, new[] { "E001", "E003" })]
+    [InlineData(new ExpiryFilter[0], new[] { "E001", "E002", "E003", "E004" })]
+    [InlineData(new[] { ExpiryFilter.已過期, ExpiryFilter.未過期, ExpiryFilter.資料不齊 }, new[] { "E001", "E002", "E003", "E004" })]
+    public async Task GetHeaders_Statuses_Filters(ExpiryFilter[] statuses, string[] expectedIds)
+    {
+        var query = new TrainingSearchQuery { Statuses = statuses.ToList() };
+        var result = await BuildSvc(BuildStatusRepo().Object).GetHeadersAsync(null, null, 1, 10, query);
+        result.Items.Select(x => x.EmployeeId).Should().BeEquivalentTo(expectedIds);
+    }
+
+    [Fact]
+    public async Task GetHeaders_Statuses_CombinesWithUnmetHours()
+    {
+        var query = new TrainingSearchQuery { Statuses = new() { ExpiryFilter.未過期 }, UnmetHoursOnly = true };
+        var result = await BuildSvc(BuildStatusRepo().Object).GetHeadersAsync(null, null, 1, 10, query);
+        result.Items.Select(x => x.EmployeeId).Should().BeEquivalentTo(new[] { "E002" });
+    }
+
+    [Fact]
+    public void Statuses_AllOrDuplicates_NotActive()
+    {
+        new TrainingSearchQuery
+        {
+            Statuses = new() { ExpiryFilter.已過期, ExpiryFilter.未過期, ExpiryFilter.資料不齊 }
+        }.IsAdvancedActive.Should().BeFalse();
+
+        var dup = new TrainingSearchQuery { Statuses = new() { ExpiryFilter.已過期, ExpiryFilter.已過期 } };
+        dup.EffectiveStatuses.Should().BeEquivalentTo(new[] { ExpiryFilter.已過期 });
+        dup.IsAdvancedActive.Should().BeTrue();
+
+        new TrainingSearchQuery().EffectiveStatuses.Should().BeNull();
+        var empty = new TrainingSearchQuery { Statuses = new() };
+        empty.EffectiveStatuses.Should().BeNull();
+        empty.IsAdvancedActive.Should().BeFalse();
+    }
+
+    // ── 雲端檔案 ID 與「檢視附件」守門（2026-12-08 T2）──────────────────────────
+
+    private const string DriveId = "1mlxekDWnQ-OrcSo_nKTviwdezXnh5Su2";
+    private const string DriveId2 = "2zzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzz";
+    private static string DriveUrlOf(string id) => $"https://drive.google.com/file/d/{id}/view?usp=drive_link";
+
+    // E001 有檔案、E002 無檔案
+    private static Mock<ITrainingRepository> BuildDriveRepo()
+    {
+        var headers = new List<TrainingHeader>
+        {
+            new() { EmployeeId = "E001", LicenseType = "1.1", Hours = 8, Years = 1, DriveFileId = DriveId },
+            new() { EmployeeId = "E002", LicenseType = "1.1", Hours = 8, Years = 1, DriveFileId = null },
+        };
+        var repo = new Mock<ITrainingRepository>();
+        repo.Setup(r => r.GetHeadersAsync(It.IsAny<string?>(), It.IsAny<string?>(), default)).ReturnsAsync(headers);
+        repo.Setup(r => r.GetDetailsAsync(It.IsAny<string>(), "1.1", default)).ReturnsAsync(new List<TrainingDetail>());
+        repo.Setup(r => r.GetHeaderAsync("E001", "1.1", true, default)).ReturnsAsync(headers[0]);
+        return repo;
+    }
+
+    [Fact]
+    public async Task GetHeaders_WithPermission_ReturnsDriveFileId()
+    {
+        var result = await BuildSvc(BuildDriveRepo().Object).GetHeadersAsync(null, null, 1, 10, null, canViewAttachment: true);
+        result.Items.Single(x => x.EmployeeId == "E001").DriveFileId.Should().Be(DriveId);
+    }
+
+    [Fact]
+    public async Task GetHeaders_NoPermission_MasksDriveFileId()
+    {
+        var result = await BuildSvc(BuildDriveRepo().Object).GetHeadersAsync(null, null, 1, 10);
+        result.Items.Should().HaveCount(2);
+        result.Items.Should().OnlyContain(x => x.DriveFileId == null);
+    }
+
+    [Theory]
+    [InlineData(true, "E001")]
+    [InlineData(false, "E002")]
+    public async Task GetHeaders_HasDriveFile_Filters(bool has, string expectedId)
+    {
+        var query = new TrainingSearchQuery { HasDriveFile = has };
+        var result = await BuildSvc(BuildDriveRepo().Object).GetHeadersAsync(null, null, 1, 10, query, canViewAttachment: true);
+        result.Items.Select(x => x.EmployeeId).Should().BeEquivalentTo(new[] { expectedId });
+    }
+
+    [Fact]
+    public async Task GetHeaders_HasDriveFile_IgnoredWithoutPermission()
+    {
+        var query = new TrainingSearchQuery { HasDriveFile = true };
+        var result = await BuildSvc(BuildDriveRepo().Object).GetHeadersAsync(null, null, 1, 10, query);
+        result.Items.Should().HaveCount(2);
+        query.HasDriveFile.Should().BeNull();   // 匯出條件文字不得洩漏此條件
+    }
+
+    [Fact]
+    public void TrainingSearchQuery_HasDriveFile_ActivatesAdvanced()
+    {
+        new TrainingSearchQuery { HasDriveFile = false }.IsAdvancedActive.Should().BeTrue();
+    }
+
+    [Fact]
+    public async Task GetHeader_Permission_ControlsDriveFileId()
+    {
+        var svc = BuildSvc(BuildDriveRepo().Object);
+        (await svc.GetHeaderAsync("E001", "1.1", canViewAttachment: true)).DriveFileId.Should().Be(DriveId);
+        (await svc.GetHeaderAsync("E001", "1.1")).DriveFileId.Should().BeNull();
+    }
+
+    private static (Mock<ITrainingRepository> repo, Mock<ILicenseRepository> lic, List<TrainingHeader> added) BuildCreateMocks()
+    {
+        var added = new List<TrainingHeader>();
+        var lic = new Mock<ILicenseRepository>();
+        lic.Setup(r => r.GetByIdAsync(It.IsAny<string>(), default))
+            .ReturnsAsync((string id, CancellationToken _) => new LicenseMaster { LicenseType = id, Description = "T", Hours = 8, Years = 2 });
+        var repo = new Mock<ITrainingRepository>();
+        repo.Setup(r => r.HeaderExistsAsync(It.IsAny<string>(), It.IsAny<string>(), default)).ReturnsAsync(false);
+        repo.Setup(r => r.GetHeaderLicenseTypesByPrefixAsync(It.IsAny<string>(), It.IsAny<string>(), default))
+            .ReturnsAsync(new List<string>());
+        repo.Setup(r => r.AddHeaderAsync(It.IsAny<TrainingHeader>(), default))
+            .Callback((TrainingHeader h, CancellationToken _) => added.Add(h)).Returns(Task.CompletedTask);
+        return (repo, lic, added);
+    }
+
+    [Fact]
+    public async Task CreateHeader_WithPermission_StoresParsedId()
+    {
+        var (repo, lic, added) = BuildCreateMocks();
+        var dto = await BuildSvc(repo.Object, lic.Object).CreateHeaderAsync(
+            new CreateTrainingHeaderRequest("E001", "1.1", null, null, DriveFileId: DriveUrlOf(DriveId)), canViewAttachment: true);
+        added.Single().DriveFileId.Should().Be(DriveId);
+        dto.DriveFileId.Should().Be(DriveId);
+    }
+
+    [Fact]
+    public async Task CreateHeader_NoPermission_StoresNull()
+    {
+        var (repo, lic, added) = BuildCreateMocks();
+        var dto = await BuildSvc(repo.Object, lic.Object).CreateHeaderAsync(
+            new CreateTrainingHeaderRequest("E001", "1.1", null, null, DriveFileId: DriveUrlOf(DriveId)));
+        added.Single().DriveFileId.Should().BeNull();
+        dto.DriveFileId.Should().BeNull();
+    }
+
+    [Fact]
+    public async Task CreateOtherHeader_WithPermission_StoresParsedId()
+    {
+        var (repo, lic, added) = BuildCreateMocks();
+        await BuildSvc(repo.Object, lic.Object).CreateHeaderAsync(
+            new CreateTrainingHeaderRequest("E001", "99", "自訂", null, IsOther: true, DriveFileId: DriveId), canViewAttachment: true);
+        added.Single().DriveFileId.Should().Be(DriveId);
+    }
+
+    private static (TrainingService svc, TrainingHeader header) BuildUpdateSvc()
+    {
+        var header = new TrainingHeader { EmployeeId = "E001", LicenseType = "1.1", Hours = 8, Years = 1, Remark = "old", DriveFileId = DriveId };
+        var repo = new Mock<ITrainingRepository>();
+        repo.Setup(r => r.GetHeaderAsync("E001", "1.1", true, default)).ReturnsAsync(header);
+        repo.Setup(r => r.UpdateHeaderAsync(It.IsAny<TrainingHeader>(), default)).Returns(Task.CompletedTask);
+        return (BuildSvc(repo.Object), header);
+    }
+
+    [Fact]
+    public async Task UpdateHeader_NullDriveFileId_Keeps()
+    {
+        var (svc, header) = BuildUpdateSvc();
+        await svc.UpdateHeaderAsync(new UpdateTrainingHeaderRequest("E001", "1.1", "new", null), canViewAttachment: true);
+        header.DriveFileId.Should().Be(DriveId);
+        header.Remark.Should().Be("new");
+    }
+
+    [Theory]
+    [InlineData("")]
+    [InlineData("   ")]
+    public async Task UpdateHeader_EmptyDriveFileId_Clears(string value)
+    {
+        var (svc, header) = BuildUpdateSvc();
+        var dto = await svc.UpdateHeaderAsync(new UpdateTrainingHeaderRequest("E001", "1.1", "new", null, value), canViewAttachment: true);
+        header.DriveFileId.Should().BeNull();
+        dto.DriveFileId.Should().BeNull();
+    }
+
+    [Fact]
+    public async Task UpdateHeader_NewDriveFileId_Replaces()
+    {
+        var (svc, header) = BuildUpdateSvc();
+        var dto = await svc.UpdateHeaderAsync(
+            new UpdateTrainingHeaderRequest("E001", "1.1", "new", null, DriveUrlOf(DriveId2)), canViewAttachment: true);
+        header.DriveFileId.Should().Be(DriveId2);
+        dto.DriveFileId.Should().Be(DriveId2);
+    }
+
+    // Validator 未掛入 HTTP 管線，Service 是實際的格式守門點：丟 ArgumentException 由 Controller 轉 400
+    [Fact]
+    public async Task CreateAndUpdate_UnparseableDriveFileId_ThrowsArgumentException()
+    {
+        var (repo, lic, added) = BuildCreateMocks();
+        await Assert.ThrowsAsync<ArgumentException>(() => BuildSvc(repo.Object, lic.Object).CreateHeaderAsync(
+            new CreateTrainingHeaderRequest("E001", "1.1", null, null, DriveFileId: "not a link!"), canViewAttachment: true));
+        added.Should().BeEmpty();
+
+        var (svc, header) = BuildUpdateSvc();
+        await Assert.ThrowsAsync<ArgumentException>(() => svc.UpdateHeaderAsync(
+            new UpdateTrainingHeaderRequest("E001", "1.1", "new", null, "not a link!"), canViewAttachment: true));
+        header.DriveFileId.Should().Be(DriveId);
+        header.Remark.Should().Be("old");   // 驗證失敗不得留下部分修改
+    }
+
+    [Theory]
+    [InlineData("")]
+    [InlineData("2zzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzz")]
+    public async Task UpdateHeader_NoPermission_KeepsDriveFileId(string value)
+    {
+        var (svc, header) = BuildUpdateSvc();
+        var dto = await svc.UpdateHeaderAsync(new UpdateTrainingHeaderRequest("E001", "1.1", "new", null, value));
+        header.DriveFileId.Should().Be(DriveId);   // 無權限者不得清掉或改寫既有 ID
+        header.Remark.Should().Be("new");
+        dto.DriveFileId.Should().BeNull();
     }
 }

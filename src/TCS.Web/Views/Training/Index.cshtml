@@ -35,6 +35,14 @@
                     <label class="form-label small">代表廠別</label>
                     <select id="adv-Plant" class="form-select form-select-sm"></select>
                 </div>
+                <div class="col-md-3" id="adv-HasDriveFile-group">
+                    <label class="form-label small">證照檔案</label>
+                    <select id="adv-HasDriveFile" class="form-select form-select-sm">
+                        <option value="">（不限）</option>
+                        <option value="true">已上傳</option>
+                        <option value="false">未上傳</option>
+                    </select>
+                </div>
                 <div class="col-md-6">
                     <label class="form-label small">下次回訓區間</label>
                     <div class="d-flex gap-1">
@@ -43,9 +51,24 @@
                     </div>
                 </div>
                 <div class="col-md-6 d-flex align-items-end gap-3">
-                    <div class="form-check">
-                        <input class="form-check-input" type="checkbox" id="adv-ExpiredOnly" />
-                        <label class="form-check-label" for="adv-ExpiredOnly">僅顯示已過期</label>
+                    <div class="dropdown">
+                        <label class="form-label small d-block mb-1">狀態</label>
+                        <button id="adv-Status-btn" class="btn btn-sm btn-outline-secondary dropdown-toggle" type="button"
+                                data-bs-toggle="dropdown" data-bs-auto-close="outside" aria-expanded="false">全部</button>
+                        <div class="dropdown-menu p-2" id="adv-Status-menu">
+                            <div class="form-check">
+                                <input class="form-check-input adv-status" type="checkbox" value="0" id="adv-Status-0" checked />
+                                <label class="form-check-label" for="adv-Status-0">已過期</label>
+                            </div>
+                            <div class="form-check">
+                                <input class="form-check-input adv-status" type="checkbox" value="1" id="adv-Status-1" checked />
+                                <label class="form-check-label" for="adv-Status-1">未過期</label>
+                            </div>
+                            <div class="form-check">
+                                <input class="form-check-input adv-status" type="checkbox" value="2" id="adv-Status-2" checked />
+                                <label class="form-check-label" for="adv-Status-2">資料不齊</label>
+                            </div>
+                        </div>
                     </div>
                     <div class="form-check">
                         <input class="form-check-input" type="checkbox" id="adv-UnmetHoursOnly" />
@@ -64,6 +87,7 @@
         <button id="btn-add" class="btn btn-primary">新增</button>
         <button id="btn-edit" class="btn btn-warning" disabled>修改</button>
         <button id="btn-delete" class="btn btn-danger" disabled>刪除</button>
+        <button id="btn-open-file" class="btn btn-outline-secondary" disabled>開啟檔案</button>
         <button id="btn-export" class="btn btn-success ms-auto">匯出 Excel</button>
     </div>
 
@@ -172,6 +196,12 @@
                     <div id="m-Remark-group" class="mb-3">
                         <label class="form-label">備註</label>
                         <input type="text" id="m-Remark" class="form-control" maxlength="70" />
+                    </div>
+                    <div id="m-DriveFile-group" class="mb-3">
+                        <label class="form-label">證照檔案</label>
+                        <input type="text" id="m-DriveFileId" class="form-control" maxlength="300"
+                               placeholder="貼上 Google Drive 檔案網址或檔案 ID" autocomplete="off" />
+                        <div class="form-text" id="m-DriveFile-preview"></div>
                     </div>
                 </div>
                 <div class="modal-footer">

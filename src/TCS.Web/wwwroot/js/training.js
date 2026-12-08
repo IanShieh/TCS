@@ -29,6 +29,77 @@ let latestDetailDate = null;  // 當前選取表頭最後一筆受訓日期（ap
 let headerModal, detailModal;
 
 // ---------- 主表載入 / 渲染 ----------
+// ---------- Google Drive 證照檔案 ----------
+// 規則須與後端 TCS.Core/Helpers/DriveFileIdParser 同步：資料庫只存 ID，網址由 ID 組回。
+// 回傳：null＝空白（沒有檔案）、undefined＝無法辨識、字串＝檔案 ID
+const DRIVE_ID_REGEX = /^[A-Za-z0-9_-]{10,64}$/;
+function parseDriveFileId(input) {
+    let text = (input ?? '').trim();
+    if (!text) return null;
+    if (/^drive\.google\.com\//i.test(text)) text = 'https://' + text;
+
+    let candidate = text;
+    if (text.includes('://')) {
+        let url;
+        try { url = new URL(text); } catch { return undefined; }
+        if (url.protocol !== 'https:' && url.protocol !== 'http:') return undefined;
+        if (url.hostname.toLowerCase() !== 'drive.google.com') return undefined;
+        const m = url.pathname.match(/^\/file\/(?:u\/\d+\/)?d\/([^/]+)/i);
+        const path = url.pathname.toLowerCase();
+        if (m) candidate = m[1];
+        else if (path === '/open' || path === '/uc') {
+            // 參數名不分大小寫、重複時取第一個（與後端一致）
+            const hit = [...url.searchParams].find(([k]) => k.toLowerCase() === 'id');
+            candidate = hit ? hit[1] : null;
+        }
+        else return undefined;
+    }
+    return candidate && DRIVE_ID_REGEX.test(candidate) ? candidate : undefined;
+}
+
+function driveFileUrl(id) {
+    return `https://drive.google.com/file/d/${id}/view`;
+}
+
+// 修改視窗：即時顯示解析結果與「開啟測試」連結，存檔前即可確認貼對檔案
+function updateDriveFilePreview() {
+    const $preview = $('#m-DriveFile-preview').empty().removeClass('text-danger');
+    if (!$preview.length) return;
+    const id = parseDriveFileId($('#m-DriveFileId').val());
+    if (id === null) return;
+    if (id === undefined) {
+        $preview.addClass('text-danger').text('無法辨識，請貼上 Google Drive 檔案網址或檔案 ID');
+        return;
+    }
+    $preview.append(document.createTextNode(`檔案 ID：${id}　`));
+    $('<a target="_blank" rel="noopener"></a>').attr('href', driveFileUrl(id)).text('開啟測試').appendTo($preview);
+}
+
+// 狀態複選：勾 0 項或全勾皆視為「全部」→ 不送條件
+function readStatusFilter() {
+    const $all = $('.adv-status');
+    const checked = $all.filter(':checked').map(function () { return $(this).val(); }).get();
+    return (checked.length === 0 || checked.length === $all.length) ? [] : checked;
+}
+
+function updateStatusButtonText() {
+    const $all = $('.adv-status');
+    const $checked = $all.filter(':checked');
+    const text = ($checked.length === 0 || $checked.length === $all.length)
+        ? '全部'
+        : $checked.map(function () { return $(`label[for="${this.id}"]`).text(); }).get().join('、');
+    $('#adv-Status-btn').text(text);
+}
+
+// 進階條件 → query string；陣列值逐一 append（多值），空值／false 略過。主表查詢與匯出共用
+function appendAdvancedParams(params, advanced) {
+    Object.entries(advanced).forEach(([k, v]) => {
+        if (Array.isArray(v)) { v.forEach(x => params.append(`query.${k}`, x)); return; }
+        if (v === '' || v === null || v === undefined || v === false) return;
+        params.set(`query.${k}`, v);
+    });
+}
+
 function buildAdvancedQuery() {
     const q = {
         EmployeeId: $('#adv-EmployeeId').val().trim(),
@@ -36,14 +107,15 @@ function buildAdvancedQuery() {
         Department: $('#adv-Department').val(),
         LicenseType: $('#adv-LicenseType').val(),
         Plant: $('#adv-Plant').val(),
-        ExpiredOnly: $('#adv-ExpiredOnly').is(':checked'),
+        Statuses: readStatusFilter(),
+        HasDriveFile: $('#adv-HasDriveFile').val() || '',   // 無「檢視附件」時元素不存在 → ''
         UnmetHoursOnly: $('#adv-UnmetHoursOnly').is(':checked'),
         NextReviewFrom: $('#adv-NextReviewFrom').val(),
         NextReviewTo: $('#adv-NextReviewTo').val()
     };
     const empty =
         !q.EmployeeId && !q.NameContains && !q.Department && !q.LicenseType
-        && !q.Plant && !q.ExpiredOnly && !q.UnmetHoursOnly
+        && !q.Plant && !q.Statuses.length && !q.HasDriveFile && !q.UnmetHoursOnly
         && !q.NextReviewFrom && !q.NextReviewTo;
     return empty ? null : q;
 }
@@ -53,10 +125,7 @@ async function loadHeaders() {
     const advanced = buildAdvancedQuery();
     const params = new URLSearchParams({ page: currentPage, pageSize });
     if (advanced) {
-        Object.entries(advanced).forEach(([k, v]) => {
-            if (v === '' || v === null || v === undefined || v === false) return;
-            params.set(`query.${k}`, v);
-        });
+        appendAdvancedParams(params, advanced);
     } else {
         const search = $('#search').val();
         if (search) params.set('query.Search', search);
@@ -98,9 +167,14 @@ function renderTable(items) {
         $('<td></td>').text(r.Plant ?? '').appendTo($tr);
         $('<td></td>').text(r.Remark ?? '').appendTo($tr);
         // OverallStatus 數字→標籤（0=回訓完成 1=待回訓 2=已過期 3=無→空白）
-        const statusLabel = { 0: '回訓完成', 1: '待回訓', 2: '已過期' }[r.OverallStatus] ?? '';
+        // 無「取得證照」紀錄 → 無法判定是否過期，顯示灰字「資料不齊」（與進階搜尋狀態篩選對應）
+        const incomplete = !r.LatestAcquireDate;
+        const statusLabel = incomplete
+            ? '資料不齊'
+            : ({ 0: '回訓完成', 1: '待回訓', 2: '已過期' }[r.OverallStatus] ?? '');
         $('<td></td>').text(statusLabel)
-            .toggleClass('text-danger fw-bold', r.OverallStatus === 2)
+            .toggleClass('text-muted', incomplete)
+            .toggleClass('text-danger fw-bold', !incomplete && r.OverallStatus === 2)
             .appendTo($tr);
         $tr.on('click', () => selectHeader($tr, r));
         $tbody.append($tr);
@@ -162,6 +236,7 @@ function applyHeaderSelection($tr, item, selectDetailDate) {
     TcsAuth.enableIfAllowed('#btn-edit');
     TcsAuth.enableIfAllowed('#btn-delete');
     TcsAuth.enableIfAllowed('#btn-detail-add');
+    $('#btn-open-file').prop('disabled', !item.DriveFileId);   // 無「檢視附件」時按鈕已自 DOM 移除
     $('#detail-header-label').text(`(${item.EmployeeId} ${item.EmployeeName ?? ''} / ${item.LicenseType})`);
     loadDetails(item.EmployeeId, item.LicenseType, selectDetailDate);
 }
@@ -189,7 +264,7 @@ function clearHeaderSelection() {
     currentDetailCount = 0;
     latestDetailDate = null;
     $('#training-table tbody tr.row-selected').removeClass('row-selected');
-    $('#btn-edit, #btn-delete').prop('disabled', true);
+    $('#btn-edit, #btn-delete, #btn-open-file').prop('disabled', true);
     $('#btn-detail-add, #btn-detail-edit, #btn-detail-delete').prop('disabled', true);
     $('#detail-header-label').text('');
     const $tbody = $('#detail-table tbody').empty();
@@ -346,6 +421,7 @@ async function openHeaderModal(mode, item) {
         $('#m-header-Years').val('');
         $('#m-Remark').val('');
         $('#m-CustomName').val('');
+        $('#m-DriveFileId').val('');
         await loadPlantOptions('');
         updateEmployeeHint();
     } else {
@@ -354,6 +430,7 @@ async function openHeaderModal(mode, item) {
         $('#m-header-Hours').val(item.Hours ?? '');
         $('#m-header-Years').val(item.Years ?? '');
         $('#m-Remark').val(item.Remark ?? '');
+        $('#m-DriveFileId').val(item.DriveFileId ?? '');
         await loadPlantOptions(item.LicenseType);
         $('#m-Plant').val(item.Plant ?? '');
         const resp = await fetch(`${EMPLOYEE_API}/${encodeURIComponent(item.EmployeeId)}`);
@@ -372,6 +449,9 @@ async function openHeaderModal(mode, item) {
         updateEmployeeHint();
     }
     $('#header-form').data('mode', mode);
+    // 記下開啟時的檔案 ID：修改時只有真的改過才送出，避免以舊值蓋掉他人剛更新的 ID
+    $('#header-form').data('origDriveFileId', mode === 'edit' ? (item.DriveFileId ?? null) : null);
+    updateDriveFilePreview();
     updateCustomNameVisibility();
     headerModal.show();
 }
@@ -451,6 +531,20 @@ async function submitHeader(e) {
         };
     } else {
         body = { EmployeeId: employeeId, LicenseType: licenseType, Remark: remark, Plant: $('#m-Plant').val() || null };
+    }
+
+    // 證照檔案：欄位僅「檢視附件」者可見（否則已自 DOM 移除 → 完全不送，後端保留原值）
+    if ($('#m-DriveFileId').length) {
+        const driveId = parseDriveFileId($('#m-DriveFileId').val());
+        if (driveId === undefined) {
+            showModalError('#header-modal-error', '證照檔案無法辨識，請貼上 Google Drive 檔案網址或檔案 ID');
+            return;
+        }
+        if (mode === 'create') {
+            body.DriveFileId = driveId;
+        } else if (driveId !== $('#header-form').data('origDriveFileId')) {
+            body.DriveFileId = driveId ?? '';   // 後端語意：未送＝保留、空字串＝清除
+        }
     }
     const url = mode === 'create'
         ? HEADER_API
@@ -607,10 +701,7 @@ async function exportExcel() {
         const advanced = buildAdvancedQuery();
         const params = new URLSearchParams();
         if (advanced) {
-            Object.entries(advanced).forEach(([k, v]) => {
-                if (v === '' || v === null || v === undefined || v === false) return;
-                params.set(`query.${k}`, v);
-            });
+            appendAdvancedParams(params, advanced);
         } else {
             const search = $('#search').val();
             if (search) params.set('query.Search', search);
@@ -724,7 +815,9 @@ function updateSortIndicators() {
 
 function clearAdvancedFields() {
     $('#advanced-search').find('input[type="text"], input[type="date"], select').val('');
-    $('#advanced-search').find('input[type="checkbox"]').prop('checked', false);
+    $('#advanced-search').find('input[type="checkbox"]').not('.adv-status').prop('checked', false);
+    $('.adv-status').prop('checked', true);   // 狀態預設全勾＝全部
+    updateStatusButtonText();
 }
 
 // ---------- 初始化 ----------
@@ -743,7 +836,20 @@ $(function () {
         '#btn-detail-delete': '刪除'
     });
 
+    // 「檢視附件」：無此動作者看不到開啟按鈕、修改視窗欄位與篩選條件（資料遮蔽與寫入守門在後端）
+    TcsAuth.removeIfDenied({
+        '#btn-open-file':         '檢視附件',
+        '#m-DriveFile-group':     '檢視附件',
+        '#adv-HasDriveFile-group': '檢視附件'
+    });
+    $('#m-DriveFileId').on('input', updateDriveFilePreview);
+    $('#btn-open-file').on('click', () => {
+        if (selectedHeader?.DriveFileId)
+            window.open(driveFileUrl(selectedHeader.DriveFileId), '_blank', 'noopener');
+    });
+
     populateAdvancedDropdowns();
+    $('.adv-status').on('change', updateStatusButtonText);
 
     // 表頭排序：同欄再點切換升/降冪，換欄回到升冪
     $('#training-table thead th.th-sortable').on('click', function () {

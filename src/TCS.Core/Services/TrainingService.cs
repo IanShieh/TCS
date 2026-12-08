@@ -26,8 +26,12 @@ public class TrainingService : ITrainingService
     }
 
     public async Task<PagedResult<TrainingHeaderDto>> GetHeadersAsync(
-        string? employeeId, string? licenseType, int page, int pageSize, TrainingSearchQuery? query = null, CancellationToken ct = default)
+        string? employeeId, string? licenseType, int page, int pageSize, TrainingSearchQuery? query = null, bool canViewAttachment = false, CancellationToken ct = default)
     {
+        // 無「檢視附件」者不得以「有無檔案」篩選（否則可藉此得知誰有檔案）。
+        // 刻意直接改寫傳入的 query：匯出 Controller 隨後以同一物件產生條件文字，條件列才不會出現此條件。
+        if (!canViewAttachment && query is not null) query.HasDriveFile = null;
+
         // 進階搜尋生效時，DB 層的 employeeId/licenseType 改採 query 提供值（spec §7-1：兩段式同時生效以進階為準）
         var advancedActive = query?.IsAdvancedActive == true;
         var effEmployeeId = advancedActive ? query!.EmployeeId : employeeId;
@@ -82,8 +86,10 @@ public class TrainingService : ITrainingService
                 filtered = filtered.Where(d => d.Department != null && d.Department.Trim() == query.Department.Trim());
             if (!string.IsNullOrWhiteSpace(query.Plant))
                 filtered = filtered.Where(d => d.Plant == query.Plant);
-            if (query.ExpiredOnly == true)
-                filtered = filtered.Where(d => d.OverallStatus == OverallStatus.已過期);
+            if (query.EffectiveStatuses is { } statuses)
+                filtered = filtered.Where(d => statuses.Contains(d.ToExpiryFilter()));
+            if (query.HasDriveFile is bool hasFile)
+                filtered = filtered.Where(d => (d.DriveFileId is not null) == hasFile);
             if (query.UnmetHoursOnly == true)
                 filtered = filtered.Where(d => d.RemainingHours > 0);
             if (query.NextReviewFrom is not null)
@@ -119,21 +125,33 @@ public class TrainingService : ITrainingService
             filtered = primary.ThenBy(d => d.EmployeeId, cmp);
         }
 
-        return PaginationHelper.Paginate(filtered.ToList(), page, pageSize);
+        // 遮蔽須在篩選之後（篩選要用到真實的 DriveFileId）
+        return PaginationHelper.Paginate(
+            filtered.Select(d => MaskAttachment(d, canViewAttachment)).ToList(), page, pageSize);
     }
 
-    public async Task<TrainingHeaderDto> GetHeaderAsync(string employeeId, string licenseType, CancellationToken ct = default)
+    private static TrainingHeaderDto MaskAttachment(TrainingHeaderDto dto, bool canViewAttachment) =>
+        canViewAttachment ? dto : dto with { DriveFileId = null };
+
+    // FluentValidation 的 Validator 目前未掛入 HTTP 管線，這裡是實際的格式守門點；
+    // ArgumentException 由 Controller 轉為 400 並帶出訊息
+    private static string? ParseDriveFileId(string? input) =>
+        DriveFileIdParser.TryParse(input, out var id)
+            ? id
+            : throw new ArgumentException("證照檔案需為 Google Drive 檔案網址或檔案 ID");
+
+    public async Task<TrainingHeaderDto> GetHeaderAsync(string employeeId, string licenseType, bool canViewAttachment = false, CancellationToken ct = default)
     {
         var header = await _repo.GetHeaderAsync(employeeId, licenseType, includeDetails: true, ct)
             ?? throw new KeyNotFoundException($"TrainingHeader ({employeeId},{licenseType}) not found.");
         var emp = await _empRepo.GetByIdAsync(employeeId, ct);
-        return header.ToDto(emp, header.LicenseMasterNav, header.Details.ToList(), DateOnly.FromDateTime(DateTime.Today));
+        return MaskAttachment(header.ToDto(emp, header.LicenseMasterNav, header.Details.ToList(), DateOnly.FromDateTime(DateTime.Today)), canViewAttachment);
     }
 
-    public async Task<TrainingHeaderDto> CreateHeaderAsync(CreateTrainingHeaderRequest req, CancellationToken ct = default)
+    public async Task<TrainingHeaderDto> CreateHeaderAsync(CreateTrainingHeaderRequest req, bool canViewAttachment = false, CancellationToken ct = default)
     {
         if (req.IsOther)
-            return await CreateOtherHeaderAsync(req, ct);
+            return await CreateOtherHeaderAsync(req, canViewAttachment, ct);
 
         if (await _repo.HeaderExistsAsync(req.EmployeeId, req.LicenseType, ct))
             throw new InvalidOperationException($"TrainingHeader ({req.EmployeeId},{req.LicenseType}) already exists.");
@@ -157,17 +175,18 @@ public class TrainingService : ITrainingService
             Hours = license.Hours,
             Years = license.Years,
             Remark = req.Remark,
-            Plant = req.Plant
+            Plant = req.Plant,
+            DriveFileId = canViewAttachment ? ParseDriveFileId(req.DriveFileId) : null
         };
         await _repo.AddHeaderAsync(header, ct);
 
         var emp = await _empRepo.GetByIdAsync(req.EmployeeId, ct);
-        return header.ToDto(emp, license, new List<TrainingDetail>(), DateOnly.FromDateTime(DateTime.Today));
+        return MaskAttachment(header.ToDto(emp, license, new List<TrainingDetail>(), DateOnly.FromDateTime(DateTime.Today)), canViewAttachment);
     }
 
     // 其他證照:以 base 母類碼產生每位員工各自的唯一代碼(99.{n} / X.0.{n}),
     // 產生碼只寫入 TCSTA;Hours/Years 由使用者手動填(可空),自定義名稱存 Remark。
-    private async Task<TrainingHeaderDto> CreateOtherHeaderAsync(CreateTrainingHeaderRequest req, CancellationToken ct)
+    private async Task<TrainingHeaderDto> CreateOtherHeaderAsync(CreateTrainingHeaderRequest req, bool canViewAttachment, CancellationToken ct)
     {
         _ = await _licenseRepo.GetByIdAsync(req.LicenseType, ct)
             ?? throw new KeyNotFoundException($"LicenseMaster '{req.LicenseType}' not found.");
@@ -186,24 +205,30 @@ public class TrainingService : ITrainingService
             Hours = req.Hours,
             Years = req.Years,
             Remark = req.Remark,
-            Plant = req.Plant
+            Plant = req.Plant,
+            DriveFileId = canViewAttachment ? ParseDriveFileId(req.DriveFileId) : null
         };
         await _repo.AddHeaderAsync(header, ct);
 
         var emp = await _empRepo.GetByIdAsync(req.EmployeeId, ct);
         // 產生碼無對應主檔,Description 留空(自定義名稱在 Remark 欄顯示)
-        return header.ToDto(emp, null, new List<TrainingDetail>(), DateOnly.FromDateTime(DateTime.Today));
+        return MaskAttachment(header.ToDto(emp, null, new List<TrainingDetail>(), DateOnly.FromDateTime(DateTime.Today)), canViewAttachment);
     }
 
-    public async Task<TrainingHeaderDto> UpdateHeaderAsync(UpdateTrainingHeaderRequest req, CancellationToken ct = default)
+    public async Task<TrainingHeaderDto> UpdateHeaderAsync(UpdateTrainingHeaderRequest req, bool canViewAttachment = false, CancellationToken ct = default)
     {
         var header = await _repo.GetHeaderAsync(req.EmployeeId, req.LicenseType, includeDetails: true, ct)
             ?? throw new KeyNotFoundException($"TrainingHeader ({req.EmployeeId},{req.LicenseType}) not found.");
+        // DriveFileId：null＝未送 → 保留原值；空白＝清除；有值＝解析後寫入。
+        // 無「檢視附件」者一律保留原值（只改備註的人不得清掉或改寫他人維護的檔案）。
+        // 先解析再改其他欄位：格式錯誤時不留下部分修改。
+        if (canViewAttachment && req.DriveFileId is not null)
+            header.DriveFileId = ParseDriveFileId(req.DriveFileId);
         header.Remark = req.Remark;
         header.Plant = req.Plant;
         await _repo.UpdateHeaderAsync(header, ct);
         var emp = await _empRepo.GetByIdAsync(req.EmployeeId, ct);
-        return header.ToDto(emp, header.LicenseMasterNav, header.Details.ToList(), DateOnly.FromDateTime(DateTime.Today));
+        return MaskAttachment(header.ToDto(emp, header.LicenseMasterNav, header.Details.ToList(), DateOnly.FromDateTime(DateTime.Today)), canViewAttachment);
     }
 
     public Task DeleteHeaderAsync(string employeeId, string licenseType, CancellationToken ct = default) =>

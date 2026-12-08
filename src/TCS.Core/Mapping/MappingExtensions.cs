@@ -122,7 +122,8 @@ public static class MappingExtensions
             nextReviewDate,
             accumulatedHours,
             remainingHours,
-            status);
+            status,
+            header.DriveFileId);
     }
 
     // ── Employee / Plant ───────────────────────────────────────────────────

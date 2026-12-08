@@ -28,7 +28,8 @@ public class ExportController : ControllerBase
         [FromQuery] TrainingSearchQuery? query = null,
         CancellationToken ct = default)
     {
-        var result = await _trainingSvc.GetHeadersAsync(null, null, 1, int.MaxValue, query, ct);
+        var result = await _trainingSvc.GetHeadersAsync(null, null, 1, int.MaxValue, query,
+            User.HasAction(TcsActions.ViewAttachment), ct);
         var summary = TrainingQueryFormatter.ToSummary(query);
         var bytes = _excelSvc.ExportTrainingHeaders(result.Items, summary);
         return File(bytes,
